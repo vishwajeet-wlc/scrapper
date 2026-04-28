@@ -25,6 +25,66 @@ SNAPSHOT_FIELDS = [
     "ISIN Number",
 ]
 
+PROFIT_LOSS_METRICS = [
+    "Sales +",
+    "Expenses +",
+    "Operating Profit",
+    "OPM %",
+    "Other Income +",
+    "Interest",
+    "Depreciation",
+    "Profit before tax",
+    "Tax %",
+    "Net Profit +",
+    "EPS in Rs",
+    "Dividend Payout %",
+]
+
+BALANCE_SHEET_METRICS = [
+    "Equity Capital",
+    "Reserves",
+    "Borrowings +",
+    "Other Liabilities +",
+    "Total Liabilities",
+    "Fixed Assets +",
+    "CWIP",
+    "Investments",
+    "Other Assets +",
+    "Total Assets",
+]
+
+CASH_FLOW_METRICS = [
+    "Cash from Operating Activity +",
+    "Cash from Investing Activity +",
+    "Cash from Financing Activity +",
+    "Net Cash Flow",
+    "Free Cash Flow",
+    "CFO/OP",
+]
+
+RATIO_METRICS = [
+    "Debtor Days",
+    "Inventory Days",
+    "Days Payable",
+    "Cash Conversion Cycle",
+    "Working Capital Days",
+    "ROCE %",
+]
+
+STATEMENT_SECTIONS = {
+    "profit-loss": PROFIT_LOSS_METRICS,
+    "balance-sheet": BALANCE_SHEET_METRICS,
+    "cash-flow": CASH_FLOW_METRICS,
+    "ratios": RATIO_METRICS,
+}
+
+ALL_STATEMENT_METRICS = [
+    *PROFIT_LOSS_METRICS,
+    *BALANCE_SHEET_METRICS,
+    *CASH_FLOW_METRICS,
+    *RATIO_METRICS,
+]
+
 EXPORT_FIELDS = [
     "year",
     "company_name",
@@ -54,23 +114,30 @@ EXPORT_FIELDS = [
     "Net Profit +",
     "EPS in Rs",
     "Dividend Payout %",
+    "Equity Capital",
+    "Reserves",
+    "Borrowings +",
+    "Other Liabilities +",
+    "Total Liabilities",
+    "Fixed Assets +",
+    "CWIP",
+    "Investments",
+    "Other Assets +",
+    "Total Assets",
+    "Cash from Operating Activity +",
+    "Cash from Investing Activity +",
+    "Cash from Financing Activity +",
+    "Net Cash Flow",
+    "Free Cash Flow",
+    "CFO/OP",
+    "Debtor Days",
+    "Inventory Days",
+    "Days Payable",
+    "Cash Conversion Cycle",
+    "Working Capital Days",
+    "ROCE %",
     "source",
 ]
-
-PROFIT_LOSS_METRICS = {
-    "Sales +",
-    "Expenses +",
-    "Operating Profit",
-    "OPM %",
-    "Other Income +",
-    "Interest",
-    "Depreciation",
-    "Profit before tax",
-    "Tax %",
-    "Net Profit +",
-    "EPS in Rs",
-    "Dividend Payout %",
-}
 
 
 @dataclass(frozen=True)
@@ -127,8 +194,8 @@ def scrape_sources(request: ScrapeRequest) -> ExportBundle:
             bundle.errors.append({"source": "bse", "dataset": "security_header", "error": str(exc)})
 
     snapshot_row = build_snapshot_row(request, nse_quote, nse_trade, bse_header)
-    profit_loss_rows = fetch_profit_loss_rows(request, client)
-    rows = build_yearwise_rows(snapshot_row, profit_loss_rows)
+    statement_rows = fetch_statement_rows(request, client)
+    rows = build_yearwise_rows(snapshot_row, statement_rows)
     bundle.datasets["company_snapshot"] = [as_export_row(row) for row in rows]
     return bundle
 
@@ -210,7 +277,7 @@ def build_snapshot_row(
     return row
 
 
-def fetch_profit_loss_rows(request: ScrapeRequest, client: HttpClient) -> list[dict[str, Any]]:
+def fetch_statement_rows(request: ScrapeRequest, client: HttpClient) -> list[dict[str, Any]]:
     symbol = request.nse_symbol
     if not symbol:
         return []
@@ -219,11 +286,14 @@ def fetch_profit_loss_rows(request: ScrapeRequest, client: HttpClient) -> list[d
         html = client.get_text(url, headers={"Referer": "https://www.screener.in/"}, retries=1)
     except Exception:
         return []
-    return parse_profit_loss_section(html)
+    rows: list[dict[str, Any]] = []
+    for section_id, metrics in STATEMENT_SECTIONS.items():
+        rows.extend(parse_statement_section(html, section_id, metrics))
+    return rows
 
 
-def parse_profit_loss_section(html: str) -> list[dict[str, Any]]:
-    section_match = re.search(r'<section[^>]*id="profit-loss"[\s\S]*?</section>', html)
+def parse_statement_section(html: str, section_id: str, metrics: list[str]) -> list[dict[str, Any]]:
+    section_match = re.search(rf'<section[^>]*id="{re.escape(section_id)}"[\s\S]*?</section>', html)
     if not section_match:
         return []
     section = section_match.group(0)
@@ -247,7 +317,7 @@ def parse_profit_loss_section(html: str) -> list[dict[str, Any]]:
     index = 0
     while index < len(data_lines):
         metric = data_lines[index]
-        if metric not in PROFIT_LOSS_METRICS:
+        if metric not in metrics:
             index += 1
             continue
         values = data_lines[index + 1 : index + 1 + len(periods)]
@@ -281,17 +351,17 @@ def extract_year(label: Any) -> str:
     return ""
 
 
-def build_yearwise_rows(snapshot_row: dict[str, Any], profit_loss_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def build_yearwise_rows(snapshot_row: dict[str, Any], statement_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     listing_year = to_int(snapshot_row.get("listing_year"))
     from datetime import date
 
     current_year = date.today().year
-    parsed_years = sorted({to_int(row.get("year")) for row in profit_loss_rows if to_int(row.get("year"))})
+    parsed_years = sorted({to_int(row.get("year")) for row in statement_rows if to_int(row.get("year"))})
     start_year = listing_year or (parsed_years[0] if parsed_years else current_year)
     end_year = max(current_year, parsed_years[-1] if parsed_years else current_year)
 
     by_year_metric: dict[tuple[int, str], str] = {}
-    for row in profit_loss_rows:
+    for row in statement_rows:
         year = to_int(row.get("year"))
         metric = str(row.get("metric") or "").strip()
         value = str(row.get("value") or "").strip()
@@ -319,7 +389,7 @@ def build_yearwise_rows(snapshot_row: dict[str, Any], profit_loss_rows: list[dic
             "Face Value": snapshot_row.get("Face Value", "") if year == end_year else "",
             "source": "nse,bse,screener",
         }
-        for metric in PROFIT_LOSS_METRICS:
+        for metric in ALL_STATEMENT_METRICS:
             row[metric] = by_year_metric.get((year, metric), "")
         rows.append(row)
     return rows
