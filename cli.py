@@ -8,7 +8,7 @@ from stock_scraper.scrapers import ScrapeRequest, scrape_sources
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Export one snapshot CSV with selected company fields.")
-    parser.add_argument("--sources", default="nse,bse", help="Comma-separated sources: nse,bse or all")
+    parser.add_argument("--sources", default="screener", help="Comma-separated sources. Default: screener")
     parser.add_argument("--mode", choices=["one", "all"], default="one")
     parser.add_argument("--company-name", default=None)
     parser.add_argument("--nse-symbol", default=None)
@@ -23,7 +23,7 @@ def main() -> None:
     args = parse_args()
     sources = [source.strip().lower() for source in args.sources.split(",")]
     if sources == ["all"]:
-        sources = ["nse", "bse"]
+        sources = ["screener"]
 
     request = ScrapeRequest(
         sources=sources,

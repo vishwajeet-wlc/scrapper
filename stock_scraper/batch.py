@@ -1,14 +1,13 @@
 from __future__ import annotations
 
-import csv
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from stock_scraper.exporter import ExportBundle
+from stock_scraper.exporter import ExportBundle, SCREENER_FIELDS, write_csv
 from stock_scraper.master import CompanyTarget, fetch_company_universe
-from stock_scraper.scrapers import EXPORT_FIELDS, ScrapeRequest, scrape_sources
+from stock_scraper.scrapers import ScrapeRequest, scrape_sources
 
 
 ProgressCallback = Callable[[int, int, CompanyTarget, ExportBundle | None], None]
@@ -28,6 +27,7 @@ def scrape_all_companies(
     output_dir: Path,
     max_companies: int | None = None,
     delay_seconds: float = 1.0,
+    export_company_folders: bool = False,
     progress: ProgressCallback | None = None,
 ) -> BatchResult:
     targets = fetch_company_universe(request.sources, cache_dir=output_dir / "_cache")
@@ -38,6 +38,9 @@ def scrape_all_companies(
     batch_root.mkdir(parents=True, exist_ok=True)
     result = BatchResult(root=batch_root, total=len(targets))
     snapshot_path = batch_root / "all_companies_snapshot.csv"
+    screener_path = batch_root / "all_companies_screener_financials.csv"
+    all_rows: list[dict[str, object]] = []
+    all_screener_rows: list[dict[str, object]] = []
 
     for index, target in enumerate(targets, start=1):
         company_request = ScrapeRequest(
@@ -49,7 +52,12 @@ def scrape_all_companies(
         bundle: ExportBundle | None = None
         try:
             bundle = scrape_sources(company_request)
-            append_snapshot(snapshot_path, bundle.datasets.get("company_snapshot", []))
+            all_rows.extend(bundle.datasets.get("company_snapshot", []))
+            all_screener_rows.extend(bundle.datasets.get("screener_financials", []))
+            if export_company_folders:
+                from stock_scraper.exporter import export_bundle_into, slugify
+
+                export_bundle_into(bundle, batch_root / "companies" / slugify(target.label))
             result.completed += 1
             if bundle.errors:
                 result.failed += 1
@@ -62,15 +70,7 @@ def scrape_all_companies(
         if delay_seconds > 0 and index < len(targets):
             time.sleep(delay_seconds)
 
+    write_csv(snapshot_path, all_rows)
+    if all_screener_rows:
+        write_csv(screener_path, all_screener_rows, fixed_fields=SCREENER_FIELDS)
     return result
-
-
-def append_snapshot(path: Path, rows: list[dict[str, object]]) -> None:
-    if not rows:
-        return
-    exists = path.exists()
-    with path.open("a", newline="", encoding="utf-8") as csv_file:
-        writer = csv.DictWriter(csv_file, fieldnames=EXPORT_FIELDS, extrasaction="ignore")
-        if not exists:
-            writer.writeheader()
-        writer.writerows(rows)

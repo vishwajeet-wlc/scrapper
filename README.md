@@ -1,6 +1,6 @@
 # Stock Snapshot Scraper
 
-Exports only one snapshot CSV with these columns:
+Scrapes Screener company pages and exports a year-wise snapshot CSV. Per-company exports also include `screener_financials.csv` with the raw Screener statement rows.
 
 - `Market Cap`
 - `Stock P/E`
@@ -29,7 +29,7 @@ pip install -r requirements.txt
 ### One company (single CSV)
 
 ```bash
-python cli.py --mode one --nse-symbol RELIANCE --bse-code 500325
+python cli.py --mode one --nse-symbol RELIANCE
 ```
 
 Output:
@@ -39,7 +39,7 @@ Output:
 ### All companies (single CSV)
 
 ```bash
-python cli.py --mode all --sources nse,bse --max-companies 50 --delay-seconds 1
+python cli.py --mode all --sources screener --max-companies 50 --delay-seconds 1
 ```
 
 Output:
