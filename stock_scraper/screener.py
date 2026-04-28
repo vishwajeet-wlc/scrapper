@@ -5,64 +5,97 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 
 from stock_scraper.http import HttpClient
 
 
 SCREENER_BASE_URL = "https://www.screener.in"
 
-PROFIT_LOSS_ROWS = {
-    "Sales": "Profit & Loss | Sales +",
-    "Expenses": "Profit & Loss | Expenses +",
-    "Operating Profit": "Profit & Loss | Operating Profit",
-    "OPM %": "Profit & Loss | OPM %",
-    "Other Income": "Profit & Loss | Other Income +",
-    "Interest": "Profit & Loss | Interest",
-    "Depreciation": "Profit & Loss | Depreciation",
-    "Profit before tax": "Profit & Loss | Profit before tax",
-    "Tax %": "Profit & Loss | Tax %",
-    "Net Profit": "Profit & Loss | Net Profit +",
-    "EPS in Rs": "Profit & Loss | EPS in Rs",
+SECTION_IDS = [
+    "peers",
+    "quarters",
+    "profit-loss",
+    "balance-sheet",
+    "cash-flow",
+    "ratios",
+    "insights",
+    "shareholding",
+]
+
+SECTION_NAMES = {
+    "peers": "Peer comparison",
+    "quarters": "Quarterly Results",
+    "profit-loss": "Profit & Loss",
+    "balance-sheet": "Balance Sheet",
+    "cash-flow": "Cash Flow",
+    "ratios": "Ratios",
+    "insights": "Insights",
+    "shareholding": "Shareholding Pattern",
 }
 
-BALANCE_SHEET_ROWS = {
-    "Equity Capital": "Balance Sheet | Equity Capital",
-    "Reserves": "Balance Sheet | Reserves",
-    "Borrowings": "Balance Sheet | Borrowings +",
-    "Trade Payables": "Balance Sheet | Trade Payables",
-    "Total Liabilities": "Balance Sheet | Total Liabilities",
-    "Fixed Assets": "Balance Sheet | Fixed Assets +",
-    "Investments": "Balance Sheet | Investments",
-    "Inventories": "Balance Sheet | Inventories",
-    "Trade receivables": "Balance Sheet | Trade Receivables",
-    "Cash Equivalents": "Balance Sheet | Cash Equivalents",
-    "Loans n Advances": "Balance Sheet | Loans N Advances",
-    "Total Assets": "Balance Sheet | Total Assets",
-}
-
-CASH_FLOW_ROWS = {
-    "Cash from Operating Activity": "Cash Flow | Cash from Operating Activity +",
-    "Cash from Investing Activity": "Cash Flow | Cash from Investing Activity +",
-    "Cash from Financing Activity": "Cash Flow | Cash from Financing Activity +",
-    "Net Cash Flow": "Cash Flow | Net Cash Flow",
+ANNUAL_COLUMN_MAP = {
+    ("profit-loss", "Sales"): "Profit & Loss | Sales +",
+    ("profit-loss", "Expenses"): "Profit & Loss | Expenses +",
+    ("profit-loss", "Operating Profit"): "Profit & Loss | Operating Profit",
+    ("profit-loss", "OPM %"): "Profit & Loss | OPM %",
+    ("profit-loss", "Other Income"): "Profit & Loss | Other Income +",
+    ("profit-loss", "Interest"): "Profit & Loss | Interest",
+    ("profit-loss", "Depreciation"): "Profit & Loss | Depreciation",
+    ("profit-loss", "Profit before tax"): "Profit & Loss | Profit before tax",
+    ("profit-loss", "Tax %"): "Profit & Loss | Tax %",
+    ("profit-loss", "Net Profit"): "Profit & Loss | Net Profit +",
+    ("profit-loss", "EPS in Rs"): "Profit & Loss | EPS in Rs",
+    ("profit-loss", "Dividend Payout %"): "Profit & Loss | Dividend Payout %",
+    ("balance-sheet", "Equity Capital"): "Balance Sheet | Equity Capital",
+    ("balance-sheet", "Reserves"): "Balance Sheet | Reserves",
+    ("balance-sheet", "Borrowings"): "Balance Sheet | Borrowings +",
+    ("balance-sheet", "Trade Payables"): "Balance Sheet | Trade Payables",
+    ("balance-sheet", "Other Liabilities"): "Balance Sheet | Other Liabilities +",
+    ("balance-sheet", "Total Liabilities"): "Balance Sheet | Total Liabilities",
+    ("balance-sheet", "Fixed Assets"): "Balance Sheet | Fixed Assets +",
+    ("balance-sheet", "CWIP"): "Balance Sheet | CWIP",
+    ("balance-sheet", "Investments"): "Balance Sheet | Investments",
+    ("balance-sheet", "Other Assets"): "Balance Sheet | Other Assets +",
+    ("balance-sheet", "Inventories"): "Balance Sheet | Inventories",
+    ("balance-sheet", "Trade receivables"): "Balance Sheet | Trade Receivables",
+    ("balance-sheet", "Cash Equivalents"): "Balance Sheet | Cash Equivalents",
+    ("balance-sheet", "Loans n Advances"): "Balance Sheet | Loans N Advances",
+    ("balance-sheet", "Total Assets"): "Balance Sheet | Total Assets",
+    ("cash-flow", "Cash from Operating Activity"): "Cash Flow | Cash from Operating Activity +",
+    ("cash-flow", "Cash from Investing Activity"): "Cash Flow | Cash from Investing Activity +",
+    ("cash-flow", "Cash from Financing Activity"): "Cash Flow | Cash from Financing Activity +",
+    ("cash-flow", "Net Cash Flow"): "Cash Flow | Net Cash Flow",
 }
 
 
 @dataclass
 class ScreenerData:
     snapshot: dict[str, Any]
-    year_metrics: dict[str, dict[str, str]] = field(default_factory=dict)
-    raw_rows: list[dict[str, str]] = field(default_factory=list)
+    annual_metrics: dict[str, dict[str, str]] = field(default_factory=dict)
+    table_rows: list[dict[str, str]] = field(default_factory=list)
+    ratio_rows: list[dict[str, str]] = field(default_factory=list)
 
 
 def scrape_screener_company(client: HttpClient, symbol: str) -> ScreenerData:
-    url = f"{SCREENER_BASE_URL}/company/{quote(symbol.strip().upper())}/"
+    company_id = symbol.strip().upper()
+    url = f"{SCREENER_BASE_URL}/company/{quote(company_id)}/"
     html = client.get_text(url, headers={"Referer": SCREENER_BASE_URL})
-    return parse_screener_html(html, symbol=symbol, url=url)
+    peers_html = ""
+    warehouse_id = parse_warehouse_id(html)
+    if warehouse_id:
+        try:
+            peers_html = client.get_text(
+                f"{SCREENER_BASE_URL}/api/company/{warehouse_id}/peers/",
+                headers={"Referer": url},
+                retries=1,
+            )
+        except Exception:
+            peers_html = ""
+    return parse_screener_html(html, symbol=company_id, url=url, peers_html=peers_html)
 
 
-def parse_screener_html(html: str, symbol: str, url: str = "") -> ScreenerData:
+def parse_screener_html(html: str, symbol: str, url: str = "", peers_html: str = "") -> ScreenerData:
     soup = BeautifulSoup(html, "lxml")
     page_text = soup.get_text(" ", strip=True)
     ratios = parse_top_ratios(soup)
@@ -90,12 +123,147 @@ def parse_screener_html(html: str, symbol: str, url: str = "") -> ScreenerData:
         "screener_url": url,
     }
 
-    year_metrics: dict[str, dict[str, str]] = {}
-    raw_rows: list[dict[str, str]] = []
-    parse_statement_table(soup, "profit-loss", PROFIT_LOSS_ROWS, year_metrics, raw_rows)
-    parse_statement_table(soup, "balance-sheet", BALANCE_SHEET_ROWS, year_metrics, raw_rows)
-    parse_statement_table(soup, "cash-flow", CASH_FLOW_ROWS, year_metrics, raw_rows)
-    return ScreenerData(snapshot=snapshot, year_metrics=year_metrics, raw_rows=raw_rows)
+    context = {
+        "company_name": company_name,
+        "nse_symbol": snapshot["NSE symbol"],
+        "bse_symbol": snapshot["BSE symbol"],
+        "screener_url": url,
+    }
+    table_rows = parse_all_tables(soup, context, peers_html=peers_html)
+    annual_metrics = build_annual_metrics(table_rows)
+    ratio_rows = [
+        {
+            **context,
+            "metric": key,
+            "value": clean_ratio_value(value),
+            "source": "screener",
+        }
+        for key, value in ratios.items()
+    ]
+    return ScreenerData(
+        snapshot=snapshot,
+        annual_metrics=annual_metrics,
+        table_rows=table_rows,
+        ratio_rows=ratio_rows,
+    )
+
+
+def parse_all_tables(soup: BeautifulSoup, context: dict[str, str], peers_html: str = "") -> list[dict[str, str]]:
+    rows: list[dict[str, str]] = []
+    if peers_html:
+        peers_soup = BeautifulSoup(peers_html, "lxml")
+        for table_index, table in enumerate(peers_soup.select("table"), start=1):
+            headers, body_rows = extract_table_headers_and_rows(table)
+            if headers and body_rows:
+                rows.extend(parse_wide_table("peers", table_index, headers, body_rows, context))
+    for section_id in SECTION_IDS:
+        section = soup.select_one(f"section#{section_id}")
+        if section is None:
+            continue
+        tables = section.select("table")
+        for table_index, table in enumerate(tables, start=1):
+            headers, body_rows = extract_table_headers_and_rows(table)
+            if not headers or not body_rows:
+                continue
+            if is_period_table(headers):
+                rows.extend(parse_period_table(section_id, table_index, headers, body_rows, context))
+            else:
+                rows.extend(parse_wide_table(section_id, table_index, headers, body_rows, context))
+    return rows
+
+
+def extract_table_headers_and_rows(table: Tag) -> tuple[list[str], list[Tag]]:
+    headers = [normalize_space(cell.get_text(" ", strip=True)) for cell in table.select("thead th")]
+    body_rows = table.select("tbody tr")
+    if headers:
+        return headers, body_rows
+
+    all_rows = table.select("tr")
+    if not all_rows:
+        return [], []
+    first_cells = all_rows[0].select("th, td")
+    if any(cell.name == "th" for cell in first_cells):
+        headers = [normalize_space(cell.get_text(" ", strip=True)) for cell in first_cells]
+        return headers, all_rows[1:]
+    return [], body_rows or all_rows
+
+
+def parse_period_table(
+    section_id: str,
+    table_index: int,
+    headers: list[str],
+    body_rows: list[Tag],
+    context: dict[str, str],
+) -> list[dict[str, str]]:
+    rows: list[dict[str, str]] = []
+    periods = headers[1:]
+    for source_row_index, row in enumerate(body_rows, start=1):
+        cells = [normalize_space(cell.get_text(" ", strip=True)) for cell in row.select("td, th")]
+        if len(cells) < 2:
+            continue
+        metric = normalize_metric(cells[0])
+        for index, value in enumerate(cells[1:]):
+            period = periods[index] if index < len(periods) else ""
+            if not period or value == "":
+                continue
+            rows.append(
+                {
+                    **context,
+                    "section": section_id,
+                    "section_name": SECTION_NAMES.get(section_id, section_id),
+                    "table_index": str(table_index),
+                    "row_index": str(source_row_index),
+                    "metric": metric,
+                    "period": period,
+                    "year": extract_year(period),
+                    "value": value,
+                    "source": "screener",
+                }
+            )
+    return rows
+
+
+def parse_wide_table(
+    section_id: str,
+    table_index: int,
+    headers: list[str],
+    body_rows: list[Tag],
+    context: dict[str, str],
+) -> list[dict[str, str]]:
+    rows: list[dict[str, str]] = []
+    for source_row_index, row in enumerate(body_rows, start=1):
+        cells = [normalize_space(cell.get_text(" ", strip=True)) for cell in row.select("td, th")]
+        if not any(cells):
+            continue
+        output = {
+            **context,
+            "section": section_id,
+            "section_name": SECTION_NAMES.get(section_id, section_id),
+            "table_index": str(table_index),
+            "row_index": str(source_row_index),
+            "source": "screener",
+        }
+        for index, value in enumerate(cells):
+            header = headers[index] if index < len(headers) and headers[index] else f"column_{index + 1}"
+            output[normalize_header(header)] = value
+        rows.append(output)
+    return rows
+
+
+def build_annual_metrics(table_rows: list[dict[str, str]]) -> dict[str, dict[str, str]]:
+    metrics_by_year: dict[str, dict[str, str]] = {}
+    for row in table_rows:
+        section = row.get("section", "")
+        metric = row.get("metric", "")
+        year = row.get("year", "")
+        value = row.get("value", "")
+        mapped_column = ANNUAL_COLUMN_MAP.get((section, metric))
+        if section not in {"profit-loss", "balance-sheet", "cash-flow"}:
+            continue
+        if not mapped_column or not year or value in ("", "-"):
+            continue
+        metrics_by_year.setdefault(year, {})[mapped_column] = value
+    return metrics_by_year
 
 
 def parse_top_ratios(soup: BeautifulSoup) -> dict[str, str]:
@@ -116,40 +284,13 @@ def parse_top_ratios(soup: BeautifulSoup) -> dict[str, str]:
     return ratios
 
 
-def parse_statement_table(
-    soup: BeautifulSoup,
-    section_id: str,
-    row_map: dict[str, str],
-    year_metrics: dict[str, dict[str, str]],
-    raw_rows: list[dict[str, str]],
-) -> None:
-    section = soup.select_one(f"section#{section_id}") or soup.select_one(f"#{section_id}")
-    table = section.select_one("table") if section else None
-    if table is None:
-        return
-    headers = [normalize_space(cell.get_text(" ", strip=True)) for cell in table.select("thead th")]
-    years = [extract_year(header) for header in headers[1:]]
-    for row in table.select("tbody tr"):
-        cells = [normalize_space(cell.get_text(" ", strip=True)) for cell in row.select("td, th")]
-        if len(cells) < 2:
-            continue
-        screener_metric = normalize_metric(cells[0])
-        mapped_metric = row_map.get(screener_metric)
-        for index, value in enumerate(cells[1:]):
-            year = years[index] if index < len(years) else ""
-            if not year or value in ("", "-"):
-                continue
-            raw_rows.append(
-                {
-                    "year": year,
-                    "screener_section": section_id,
-                    "metric": screener_metric,
-                    "value": value,
-                    "source": "screener",
-                }
-            )
-            if mapped_metric:
-                year_metrics.setdefault(year, {})[mapped_metric] = value
+def parse_warehouse_id(html: str) -> str:
+    match = re.search(r'data-warehouse-id="([^"]+)"', html)
+    return match.group(1) if match else ""
+
+
+def is_period_table(headers: list[str]) -> bool:
+    return len(headers) > 1 and sum(1 for header in headers[1:] if extract_year(header)) >= 2
 
 
 def parse_company_name(soup: BeautifulSoup) -> str:
@@ -203,8 +344,13 @@ def extract_year(value: str) -> str:
 
 
 def normalize_metric(value: str) -> str:
-    value = normalize_space(value).rstrip("+")
-    return normalize_space(value)
+    return normalize_space(value).rstrip("+").strip()
+
+
+def normalize_header(value: str) -> str:
+    value = normalize_space(value).lower()
+    value = re.sub(r"[^a-z0-9]+", "_", value)
+    return value.strip("_") or "column"
 
 
 def regex_group(pattern: str, text: str) -> str:

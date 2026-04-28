@@ -6,7 +6,6 @@ from typing import Any
 
 from stock_scraper.exporter import ExportBundle
 from stock_scraper.http import HttpClient
-from stock_scraper.nse_tunnel import fetch_nse_facts_rows, fetch_nse_tunnel_rows
 from stock_scraper.screener import scrape_screener_company
 
 NSE_TUNNEL_TO_MAIN_COLUMN = {
@@ -75,9 +74,10 @@ def scrape_sources(request: ScrapeRequest) -> ExportBundle:
         bundle.datasets["company_snapshot"] = []
         return bundle
 
-    rows = build_yearwise_rows(screener_data.snapshot, screener_data.year_metrics, set())
+    rows = build_yearwise_rows(screener_data.snapshot, screener_data.annual_metrics, request.years)
     bundle.datasets["company_snapshot"] = [as_export_row(row) for row in rows]
-    bundle.datasets["screener_financials"] = screener_data.raw_rows
+    bundle.datasets["screener_tables"] = screener_data.table_rows
+    bundle.datasets["screener_ratios"] = screener_data.ratio_rows
     return bundle
 
 
@@ -201,21 +201,21 @@ def fetch_nse_filing_years(client: HttpClient, nse_symbol: str) -> set[int]:
 def build_yearwise_rows(
     snapshot_row: dict[str, Any],
     year_metrics: dict[str, dict[str, str]],
-    filing_years: set[int],
+    years: int | None = None,
 ) -> list[dict[str, Any]]:
     listing_year = to_int(snapshot_row.get("listing_year"))
-    from datetime import date
-
-    current_year = date.today().year
     parsed_years = sorted({to_int(year) for year in year_metrics.keys() if to_int(year)})
-    discovered_years = sorted({year for year in parsed_years + sorted(filing_years) if year})
-    start_year = listing_year or (discovered_years[0] if discovered_years else current_year)
-    if discovered_years:
-        start_year = min(start_year, discovered_years[0])
-    end_year = max(current_year, discovered_years[-1] if discovered_years else current_year)
+    discovered_years = sorted({year for year in parsed_years if year})
+    if years is not None and years > 0:
+        discovered_years = discovered_years[-years:]
+    if not discovered_years:
+        from datetime import date
+
+        discovered_years = [date.today().year]
+    latest_year = discovered_years[-1]
 
     rows: list[dict[str, Any]] = []
-    for year in range(start_year, end_year + 1):
+    for year in discovered_years:
         row = {
             "year": str(year),
             "company_name": snapshot_row.get("company_name", ""),
@@ -224,17 +224,17 @@ def build_yearwise_rows(
             "ISIN Number": snapshot_row.get("ISIN Number", ""),
             "website if any": snapshot_row.get("website if any", ""),
             "listing_year": str(listing_year or ""),
-            "Market Cap": snapshot_row.get("Market Cap", "") if year == end_year else "",
-            "Stock P/E": snapshot_row.get("Stock P/E", "") if year == end_year else "",
-            "ROCE": snapshot_row.get("ROCE", "") if year == end_year else "",
-            "Current Price": snapshot_row.get("Current Price", "") if year == end_year else "",
-            "Book Value": snapshot_row.get("Book Value", "") if year == end_year else "",
-            "ROE": snapshot_row.get("ROE", "") if year == end_year else "",
-            "High / Low": snapshot_row.get("High / Low", "") if year == end_year else "",
-            "Dividend Yield": snapshot_row.get("Dividend Yield", "") if year == end_year else "",
-            "Face Value": snapshot_row.get("Face Value", "") if year == end_year else "",
-            "NSE Filing Available": "1" if year in filing_years else "",
+            "Market Cap": snapshot_row.get("Market Cap", "") if year == latest_year else "",
+            "Stock P/E": snapshot_row.get("Stock P/E", "") if year == latest_year else "",
+            "ROCE": snapshot_row.get("ROCE", "") if year == latest_year else "",
+            "Current Price": snapshot_row.get("Current Price", "") if year == latest_year else "",
+            "Book Value": snapshot_row.get("Book Value", "") if year == latest_year else "",
+            "ROE": snapshot_row.get("ROE", "") if year == latest_year else "",
+            "High / Low": snapshot_row.get("High / Low", "") if year == latest_year else "",
+            "Dividend Yield": snapshot_row.get("Dividend Yield", "") if year == latest_year else "",
+            "Face Value": snapshot_row.get("Face Value", "") if year == latest_year else "",
             "source": snapshot_row.get("source", "screener"),
+            "screener_url": snapshot_row.get("screener_url", ""),
         }
         tunnel_filled = False
         for column, value in year_metrics.get(str(year), {}).items():
@@ -357,4 +357,3 @@ def get_path(data: dict[str, Any], path: str) -> Any:
 
 def to_text(value: Any) -> str:
     return "" if value is None else str(value).strip()
-

@@ -25,7 +25,6 @@ BASE_FIELDS = [
     "High / Low",
     "Dividend Yield",
     "Face Value",
-    "NSE Filing Available",
     "Profit & Loss | Sales +",
     "Profit & Loss | Expenses +",
     "Profit & Loss | Operating Profit",
@@ -51,14 +50,8 @@ BASE_FIELDS = [
     "Balance Sheet | Cash Equivalents",
     "Balance Sheet | Loans N Advances",
     "Balance Sheet | Total Assets",
-    "NSE Tunnel | Sales +",
-    "NSE Tunnel | Net Profit +",
-    "NSE Tunnel | EPS in Rs",
-    "NSE Tunnel | Equity Capital",
-    "NSE Tunnel | Reserves",
-    "NSE Tunnel | Borrowings",
-    "NSE Tunnel | Total Assets",
     "source",
+    "screener_url",
 ]
 
 FACT_FIELDS = [
@@ -72,7 +65,31 @@ FACT_FIELDS = [
     "document_type",
 ]
 
-SCREENER_FIELDS = ["year", "screener_section", "metric", "value", "source"]
+SCREENER_TABLE_FIELDS = [
+    "company_name",
+    "nse_symbol",
+    "bse_symbol",
+    "section",
+    "section_name",
+    "table_index",
+    "row_index",
+    "metric",
+    "period",
+    "year",
+    "value",
+    "source",
+    "screener_url",
+]
+
+SCREENER_RATIO_FIELDS = [
+    "company_name",
+    "nse_symbol",
+    "bse_symbol",
+    "metric",
+    "value",
+    "source",
+    "screener_url",
+]
 
 @dataclass
 class ExportBundle:
@@ -94,9 +111,12 @@ def export_bundle_into(bundle: ExportBundle, folder: Path) -> Path:
     tunnel_rows = bundle.datasets.get("nse_tunnel", [])
     if tunnel_rows:
         write_csv(folder / "nse_tunnel.csv", tunnel_rows)
-    screener_rows = bundle.datasets.get("screener_financials", [])
+    screener_rows = bundle.datasets.get("screener_tables", [])
     if screener_rows:
-        write_csv(folder / "screener_financials.csv", screener_rows, fixed_fields=SCREENER_FIELDS)
+        write_csv(folder / "screener_tables.csv", screener_rows, fixed_fields=SCREENER_TABLE_FIELDS)
+    screener_ratios = bundle.datasets.get("screener_ratios", [])
+    if screener_ratios:
+        write_csv(folder / "screener_ratios.csv", screener_ratios, fixed_fields=SCREENER_RATIO_FIELDS)
     if "nse_facts" in bundle.datasets:
         facts_rows = bundle.datasets.get("nse_facts", [])
         write_csv(folder / "nse_facts.csv", facts_rows, fixed_fields=FACT_FIELDS)
