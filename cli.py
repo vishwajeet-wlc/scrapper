@@ -8,12 +8,11 @@ from stock_scraper.scrapers import ScrapeRequest, scrape_sources
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Export one snapshot CSV with selected company fields.")
-    parser.add_argument("--sources", default="screener", help="Comma-separated sources. Default: screener")
+    parser.add_argument("--sources", default="nse,bse", help="Comma-separated sources: nse,bse or all")
     parser.add_argument("--mode", choices=["one", "all"], default="one")
     parser.add_argument("--company-name", default=None)
     parser.add_argument("--nse-symbol", default=None)
     parser.add_argument("--bse-code", default=None)
-    parser.add_argument("--years", type=int, default=None, help="Limit annual snapshot to the latest N years.")
     parser.add_argument("--max-companies", type=int, default=None, help="Batch mode cap for test runs.")
     parser.add_argument("--delay-seconds", type=float, default=1.0, help="Delay between companies in batch mode.")
     parser.add_argument("--output-dir", default="exports")
@@ -24,14 +23,13 @@ def main() -> None:
     args = parse_args()
     sources = [source.strip().lower() for source in args.sources.split(",")]
     if sources == ["all"]:
-        sources = ["screener"]
+        sources = ["nse", "bse"]
 
     request = ScrapeRequest(
         sources=sources,
         company_name=args.company_name,
         nse_symbol=args.nse_symbol.upper() if args.nse_symbol else None,
         bse_code=args.bse_code,
-        years=args.years,
     )
     if args.mode == "all":
         result = scrape_all_companies(

@@ -8,7 +8,7 @@ from stock_scraper.exporter import export_bundle
 from stock_scraper.scrapers import ScrapeRequest, scrape_sources
 
 
-st.set_page_config(page_title="Screener Scraper", layout="wide")
+st.set_page_config(page_title="NSE / BSE / SEBI Scraper", layout="wide")
 
 st.title("Indian Company Financial Data Scraper")
 
@@ -16,9 +16,9 @@ with st.sidebar:
     mode = st.radio("Scrape mode", options=["All companies", "One company"], horizontal=False)
     selected_sources = st.multiselect(
         "Sources",
-        options=["screener"],
-        default=["screener"],
-        format_func=lambda value: value.title(),
+        options=["nse", "bse", "sebi"],
+        default=["nse", "bse", "sebi"],
+        format_func=lambda value: value.upper(),
     )
     all_history = st.checkbox("All available history", value=True)
     years = None if all_history else st.slider("History in years", min_value=1, max_value=20, value=10)
@@ -45,10 +45,13 @@ with st.sidebar:
         delay_seconds = float(st.number_input("Delay between companies", min_value=0.0, value=1.0, step=0.5))
         export_company_folders = st.checkbox("Create per-company folders", value=False)
 
-run = st.button("Scrape Screener and Export CSV", type="primary")
+run = st.button("Scrape Official Data and Export CSV", type="primary")
 
 st.caption(
-    "Coverage: Screener company ratios, profit and loss, balance sheet, and cash flow tables."
+    "Coverage: official NSE/BSE company metadata, quote/trade info, corporate announcements, "
+    "financial-result filings, board meetings, corporate actions, shareholding, annual-report links, "
+    "and SEBI search/listing records. Fully normalized Screener-style statements require parsing "
+    "company filings/PDF/XBRL or a licensed fundamentals provider."
 )
 
 if run:
@@ -74,7 +77,7 @@ if run:
             progress.progress(index / total if total else 1.0)
             status.write(f"{index}/{total}: {target.label}")
 
-        with st.spinner("Fetching company universe and scraping Screener..."):
+        with st.spinner("Fetching company universe and scraping all selected sources..."):
             result = scrape_all_companies(
                 request,
                 Path(output_dir),
@@ -97,7 +100,7 @@ if run:
             st.dataframe(pd.DataFrame(result.errors), use_container_width=True)
     else:
         export_company_folders = False
-        with st.spinner("Scraping Screener..."):
+        with st.spinner("Scraping selected sources..."):
             bundle = scrape_sources(request)
             export_path = export_bundle(bundle, Path(output_dir))
 

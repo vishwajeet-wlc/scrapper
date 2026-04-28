@@ -36,7 +36,7 @@ def fetch_company_universe(
     client = client or HttpClient()
     source_set = {source.lower() for source in sources}
     seed_from_exchanges = source_set == {"sebi"}
-    nse_rows = fetch_nse_master(client, cache_dir) if "nse" in source_set or "screener" in source_set or seed_from_exchanges else []
+    nse_rows = fetch_nse_master(client, cache_dir) if "nse" in source_set or seed_from_exchanges else []
     bse_rows = fetch_bse_master(client, cache_dir) if "bse" in source_set or seed_from_exchanges else []
     return merge_company_masters(nse_rows, bse_rows)
 
